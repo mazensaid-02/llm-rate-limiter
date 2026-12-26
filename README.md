@@ -20,13 +20,13 @@ A lightweight, reusable Python library for controlling LLM API consumption throu
 Install the library:
 
 ```bash
-pip install llm-rate-limiter
+pip install llm-rate-limiter-kit
 ```
 
 Install with Redis support:
 
 ```bash
-pip install "llm-rate-limiter[redis]"
+pip install "llm-rate-limiter-kit[redis]"
 ```
 
 For development:
