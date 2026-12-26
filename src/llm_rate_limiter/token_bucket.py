@@ -1,5 +1,15 @@
+
 import math
+import threading
 import time
+
+
+def _validate_positive_finite(value: object, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be an integer or float.")
+
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be a finite positive number.")
 
 
 class TokenBucket:
@@ -8,42 +18,48 @@ class TokenBucket:
         capacity: float,
         refill_rate: float,
     ) -> None:
-        if not math.isfinite(capacity) or capacity <= 0:
-            raise ValueError("Capacity must be a finite positive number.")
-
-        if not math.isfinite(refill_rate) or refill_rate <= 0:
-            raise ValueError("Refill rate must be a finite positive number.")
+        _validate_positive_finite(capacity, "Capacity")
+        _validate_positive_finite(refill_rate, "Refill rate")
 
         self.capacity = capacity
         self.refill_rate = refill_rate
-        self.tokens = capacity
+        self._tokens = capacity
         self._last_refill_time = time.monotonic()
+        self._lock = threading.Lock()
+
+    @property
+    def tokens(self) -> float:
+        with self._lock:
+            return self._tokens
 
     def refill(self) -> None:
-        current_time = time.monotonic()
+        with self._lock:
+            self._refill()
 
+    def _refill(self) -> None:
+        current_time = time.monotonic()
         elapsed_time = current_time - self._last_refill_time
 
         replenished_tokens = elapsed_time * self.refill_rate
 
-        self.tokens = min(
+        self._tokens = min(
             self.capacity,
-            self.tokens + replenished_tokens,
+            self._tokens + replenished_tokens,
         )
 
         self._last_refill_time = current_time
 
     def consume(self, cost: float = 1) -> bool:
-        if not math.isfinite(cost) or cost <= 0:
-            raise ValueError("Cost must be a finite positive number.")
+        _validate_positive_finite(cost, "Cost")
 
         if cost > self.capacity:
             raise ValueError("Cost cannot exceed bucket capacity.")
 
-        self.refill()
+        with self._lock:
+            self._refill()
 
-        if self.tokens < cost:
-            return False
+            if self._tokens < cost:
+                return False
 
-        self.tokens -= cost
-        return True
+            self._tokens -= cost
+            return True
