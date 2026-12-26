@@ -1,5 +1,5 @@
 
-from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -17,17 +17,14 @@ def test_bucket_starts_full():
 def test_refill_adds_tokens(monkeypatch):
     current_time = [100.0]
 
-    fake_time = SimpleNamespace(
-        monotonic=lambda: current_time[0]
-    )
     monkeypatch.setattr(
-        "llm_rate_limiter.token_bucket.time",
-        fake_time,
+        "llm_rate_limiter.token_bucket.time.monotonic",
+        lambda: current_time[0],
     )
 
     bucket = TokenBucket(capacity=10, refill_rate=2)
 
-    bucket.tokens = 3
+    bucket.consume(7)
     current_time[0] = 102.0
 
     bucket.refill()
@@ -35,37 +32,52 @@ def test_refill_adds_tokens(monkeypatch):
     assert bucket.tokens == 7
 
 
-def test_refill_does_not_exceed_capacity():
+def test_refill_does_not_exceed_capacity(monkeypatch):
+    current_time = [100.0]
+
+    monkeypatch.setattr(
+        "llm_rate_limiter.token_bucket.time.monotonic",
+        lambda: current_time[0],
+    )
+
     bucket = TokenBucket(capacity=10, refill_rate=2)
 
-    bucket.tokens = 9
-    bucket._last_refill_time -= 10
+    bucket.consume(1)
+    current_time[0] = 110.0
 
     bucket.refill()
 
     assert bucket.tokens == 10
 
 
-def test_consume_succeeds_when_tokens_are_available():
+def test_consume_succeeds_when_tokens_are_available(monkeypatch):
+    monkeypatch.setattr(
+        "llm_rate_limiter.token_bucket.time.monotonic",
+        lambda: 100.0,
+    )
+
     bucket = TokenBucket(capacity=10, refill_rate=2)
+    bucket.consume(5)
 
     result = bucket.consume(3)
 
     assert result is True
-    assert bucket.tokens < 7.01
-    assert bucket.tokens >= 7
+    assert bucket.tokens == 2
 
 
-def test_consume_fails_when_tokens_are_insufficient():
+def test_consume_fails_when_tokens_are_insufficient(monkeypatch):
+    monkeypatch.setattr(
+        "llm_rate_limiter.token_bucket.time.monotonic",
+        lambda: 100.0,
+    )
+
     bucket = TokenBucket(capacity=10, refill_rate=2)
-
-    bucket.tokens = 2
+    bucket.consume(8)
 
     result = bucket.consume(5)
 
     assert result is False
-    assert bucket.tokens < 2.01
-    assert bucket.tokens >= 2
+    assert bucket.tokens == 2
 
 
 @pytest.mark.parametrize("cost", [0, -1])
@@ -99,7 +111,11 @@ def test_constructor_rejects_invalid_configuration(
     with pytest.raises(ValueError):
         TokenBucket(capacity, refill_rate)
 
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+
+@pytest.mark.parametrize(
+    "value",
+    [float("nan"), float("inf"), float("-inf")],
+)
 def test_constructor_rejects_non_finite_values(value):
     with pytest.raises(ValueError):
         TokenBucket(value, 2)
@@ -108,9 +124,66 @@ def test_constructor_rejects_non_finite_values(value):
         TokenBucket(10, value)
 
 
-@pytest.mark.parametrize("cost", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize(
+    "cost",
+    [float("nan"), float("inf"), float("-inf")],
+)
 def test_consume_rejects_non_finite_cost(cost):
     bucket = TokenBucket(10, 2)
 
     with pytest.raises(ValueError):
         bucket.consume(cost)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["10", None, True, False, [], {}],
+)
+def test_constructor_rejects_invalid_types(value):
+    with pytest.raises(TypeError):
+        TokenBucket(value, 2)
+
+    with pytest.raises(TypeError):
+        TokenBucket(10, value)
+
+
+@pytest.mark.parametrize(
+    "cost",
+    ["5", None, True, False, [], {}],
+)
+def test_consume_rejects_invalid_cost_types(cost):
+    bucket = TokenBucket(10, 2)
+
+    with pytest.raises(TypeError):
+        bucket.consume(cost)
+
+
+def test_tokens_property_is_read_only():
+    bucket = TokenBucket(capacity=10, refill_rate=2)
+
+    with pytest.raises(AttributeError):
+        bucket.tokens = 5
+
+
+def test_concurrent_consumption_does_not_exceed_capacity(monkeypatch):
+    monkeypatch.setattr(
+        "llm_rate_limiter.token_bucket.time.monotonic",
+        lambda: 100.0,
+    )
+
+    bucket = TokenBucket(capacity=10, refill_rate=1)
+
+    with ThreadPoolExecutor(max_workers=20) as executor:
+        results = list(
+            executor.map(
+                lambda _: bucket.consume(1),
+                range(100),
+            )
+        )
+
+    successful_requests = sum(results)
+    rejected_requests = len(results) - successful_requests
+
+    assert successful_requests == 10
+    assert rejected_requests == 90
+    assert bucket.tokens == 0
