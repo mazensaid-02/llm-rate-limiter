@@ -1,4 +1,4 @@
-
+import os
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +21,12 @@ def redis_client():
         client.ping()
     except redis.exceptions.RedisError as exc:
         client.close()
+
+        if os.getenv("CI") == "true":
+            raise RuntimeError(
+                "Redis is required but unavailable in CI."
+            ) from exc
+
         pytest.skip(f"Redis is not available: {exc}")
 
     yield client
