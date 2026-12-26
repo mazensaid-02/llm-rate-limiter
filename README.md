@@ -163,6 +163,50 @@ Redis integration tests require a running Redis server. Start the repository's R
 ```bash
 docker compose up -d redis
 ```
+## Benchmarks
+
+The project includes a benchmark runner comparing the in-memory and Redis-backed token bucket implementations.
+
+### Run benchmarks
+
+Start Redis:
+
+```bash
+docker compose up -d
+```
+
+Run:
+
+```bash
+python benchmarks/benchmark.py
+```
+
+### Scenarios
+
+The benchmark measures four scenarios:
+
+1. In-memory TokenBucket — sequential execution.
+2. RedisTokenBucket — sequential execution.
+3. In-memory TokenBucket — four concurrent threads.
+4. RedisTokenBucket — four concurrent threads.
+
+Each scenario performs 10,000 operations.
+
+### Metrics
+
+- **Throughput:** operations per second.
+- **Average latency:** mean time per operation.
+- **P50:** median latency.
+- **P95:** latency below which 95% of operations complete.
+- **P99:** latency below which 99% of operations complete.
+
+### Interpretation
+
+The in-memory implementation operates locally within the Python process, while Redis requires client-server communication and atomic script execution.
+
+Redis is designed to provide shared rate-limit state across application instances. Therefore, raw throughput is only one part of the comparison.
+
+Results depend on hardware, operating system, Redis deployment, network latency, and workload. The included runner performs a single measurement per scenario, so results should be treated as indicative rather than universal performance claims.
 
 ## Project status
 
